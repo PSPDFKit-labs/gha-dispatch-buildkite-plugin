@@ -13,10 +13,10 @@ steps:
     plugins:
       # Pin to a commit SHA: a later push then changes nothing until you update the pin.
       - PSPDFKit-labs/gha-dispatch#<commit-sha>:
-          repository: PSPDFKit/PSPDFKit
+          repository: my-org/my-repo
           workflow: npm-publish.yml
           inputs:
-            package: "@nutrient-sdk/viewer"
+            package: "@my-org/my-package"
             tag: nightly
           inputs-file: publish-inputs.json
 ```
@@ -29,7 +29,7 @@ steps:
 | `workflow` | yes | | The workflow's file name. |
 | `ref` | no | `master` | The branch the workflow runs on. |
 | `inputs` | no | `{}` | Static workflow inputs. |
-| `inputs-file` | no | | A JSON object file that the command wrote, for values known only at run time, such as a sha256. It overrides `inputs`. |
+| `inputs-file` | no | | A JSON object file that the command wrote, for values known only at run time, such as a sha256. It overrides `inputs`. If the command wrote no such file, the plugin starts no workflow, so a command can decide not to publish. |
 | `token-env` | no | `GITHUB_ACCESS_TOKEN` | The variable that holds a GitHub token that can start the workflow (Actions write). |
 | `timeout` | no | `25` | Minutes to wait for the run. |
 

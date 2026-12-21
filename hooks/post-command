@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Starts a GitHub Actions workflow after the step's command passed, follows the run, and fails the step unless it succeeds.
-# Adapted from nutrient-platform's hosted/ci/scripts/dws-sdk-release.sh.
 set -euo pipefail
 
 fail() {
@@ -36,7 +35,11 @@ github() {
 
 file_inputs="{}"
 if [[ -n "${inputs_file}" ]]; then
-  [[ -f "${inputs_file}" ]] || fail "inputs-file ${inputs_file} does not exist."
+  # The command writes the file to ask for a run, so a command that decided not to publish writes none.
+  if [[ ! -f "${inputs_file}" ]]; then
+    echo "The command wrote no ${inputs_file}, so the workflow is not started."
+    exit 0
+  fi
   file_inputs="$(jq -ce 'objects' "${inputs_file}")" || fail "inputs-file ${inputs_file} is not a JSON object."
 fi
 # GitHub takes every input as a string; buildkite_job lets the workflow's run-name identify this job's run.

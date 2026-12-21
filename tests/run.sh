@@ -49,3 +49,6 @@ RUNS="${one_run},{\"id\":43,\"display_title\":\"x job-123\"}" CONCLUSION=success
 BUILDKITE_COMMAND_EXIT_STATUS=1 RUNS="" CONCLUSION=success check "skips after a failed command" 0
 [[ ! -s "${CURL_LOG}" ]] || { echo "FAIL called GitHub after a failed command"; exit 1; }
 GITHUB_ACCESS_TOKEN="" RUNS="" CONCLUSION=success check "fails without a token" 1
+mv "${stubs}/inputs.json" "${stubs}/inputs.moved"
+RUNS="" CONCLUSION=success check "skips without the inputs file" 0
+[[ ! -s "${CURL_LOG}" ]] || { echo "FAIL called GitHub without the inputs file"; exit 1; }
