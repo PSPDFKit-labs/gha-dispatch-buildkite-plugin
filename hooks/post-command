@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Starts a GitHub Actions workflow after the step's command passed, follows the run, and fails the step unless it succeeds.
-# Adapted from nutrient-platform's hosted/ci/scripts/dws-sdk-release.sh.
 set -euo pipefail
 
 fail() {

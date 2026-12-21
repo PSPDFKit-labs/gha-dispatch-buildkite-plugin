@@ -13,10 +13,10 @@ steps:
     plugins:
       # Pin to a commit SHA: a later push then changes nothing until you update the pin.
       - PSPDFKit-labs/gha-dispatch#<commit-sha>:
-          repository: PSPDFKit/PSPDFKit
+          repository: my-org/my-repo
           workflow: npm-publish.yml
           inputs:
-            package: "@nutrient-sdk/viewer"
+            package: "@my-org/my-package"
             tag: nightly
           inputs-file: publish-inputs.json
 ```
