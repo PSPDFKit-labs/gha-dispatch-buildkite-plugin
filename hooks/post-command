@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Starts a GitHub Actions workflow after the step's command passed, follows the run, and fails the step unless it succeeds.
+# Adapted from nutrient-platform's hosted/ci/scripts/dws-sdk-release.sh.
+set -euo pipefail
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+if [[ "${BUILDKITE_COMMAND_EXIT_STATUS:-0}" != 0 ]]; then
+  echo "The command failed, so the workflow is not started."
+  exit 0
+fi
+
+config="${BUILDKITE_PLUGIN_CONFIGURATION:?}"
+conf() { jq -r --arg k "$1" --arg d "${2:-}" '.[$k] // $d' <<<"${config}"; }
+
+repository="$(conf repository)"
+workflow="$(conf workflow)"
+ref="$(conf ref master)"
+token_env="$(conf token-env GITHUB_ACCESS_TOKEN)"
+timeout_minutes="$(conf timeout 25)"
+inputs_file="$(conf inputs-file)"
+[[ -n "${repository}" && -n "${workflow}" ]] || fail "The plugin needs repository and workflow."
+
+token="${!token_env:-}"
+[[ -n "${token}" ]] || fail "${token_env} is not set; it must hold a GitHub token that may start ${workflow}."
+if command -v buildkite-agent >/dev/null; then printf '%s' "${token}" | buildkite-agent redactor add; fi
+
+api="${GITHUB_API_URL:-https://api.github.com}/repos/${repository}"
+github() {
+  curl -sS --fail-with-body --max-time 30 -H "Authorization: Bearer ${token}" \
+    -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" "$@"
+}
+
+file_inputs="{}"
+if [[ -n "${inputs_file}" ]]; then
+  [[ -f "${inputs_file}" ]] || fail "inputs-file ${inputs_file} does not exist."
+  file_inputs="$(jq -ce 'objects' "${inputs_file}")" || fail "inputs-file ${inputs_file} is not a JSON object."
+fi
+# GitHub takes every input as a string; buildkite_job lets the workflow's run-name identify this job's run.
+inputs="$(jq -c --argjson file "${file_inputs}" --arg job "${BUILDKITE_JOB_ID:?}" \
+  '(.inputs // {}) + $file + {buildkite_job: $job} | map_values(tostring)' <<<"${config}")"
+
+# Prints the IDs of the workflow's dispatched runs created since $1 whose name contains this job's ID.
+matching_runs() {
+  github "${api}/actions/workflows/${workflow}/runs?event=workflow_dispatch&created=%3E%3D$1&per_page=100" |
+    jq -r --arg job "${BUILDKITE_JOB_ID}" '.workflow_runs[] | select(.display_title | contains($job)) | .id'
+}
+
+run_id=""
+run_state=""
+run_url=""
+# A step that stops (timeout, cancellation) must not leave the run going without it.
+cancel_run() {
+  if [[ -n "${run_id}" && "${run_state}" != completed ]]; then
+    github -X POST "${api}/actions/runs/${run_id}/cancel" >/dev/null 2>&1 &&
+      echo "Asked GitHub to cancel the unfinished run ${run_url}." >&2 ||
+      echo "Could not cancel the unfinished run ${run_url}." >&2
+  fi
+}
+trap cancel_run EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+echo "--- :github: Starting ${repository} ${workflow} on ${ref}"
+jq . <<<"${inputs}"
+since="$(date -u -d '-2 minutes' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v-2M +%Y-%m-%dT%H:%M:%SZ)"
+github -X POST "${api}/actions/workflows/${workflow}/dispatches" \
+  -d "$(jq -cn --arg ref "${ref}" --argjson inputs "${inputs}" '{ref: $ref, inputs: $inputs}')" >&2 ||
+  fail "GitHub refused to start ${workflow}."
+
+for attempt in $(seq 1 24); do
+  sleep "${POLL_SECONDS:-5}"
+  runs="$(matching_runs "${since}")" || runs=""
+  count="$(grep -c . <<<"${runs}" || true)"
+  if ((count > 1)); then
+    for run in ${runs}; do github -X POST "${api}/actions/runs/${run}/cancel" >/dev/null 2>&1 || true; done
+    fail "${count} ${workflow} runs name job ${BUILDKITE_JOB_ID}; cancelled them all rather than pick one."
+  elif ((count == 1)); then
+    run_id="${runs}"
+    break
+  fi
+  echo "Waiting for GitHub to list the run (${attempt})"
+done
+[[ -n "${run_id}" ]] || fail "GitHub did not list a ${workflow} run whose name contains ${BUILDKITE_JOB_ID}. Does its run-name include inputs.buildkite_job?"
+
+run_url="https://github.com/${repository}/actions/runs/${run_id}"
+echo "+++ :github: Following ${run_url}"
+deadline=$((SECONDS + timeout_minutes * 60))
+shown=""
+while ((SECONDS < deadline)); do
+  if run="$(github "${api}/actions/runs/${run_id}")" && state="$(jq -er .status <<<"${run}" 2>/dev/null)"; then
+    run_state="${state}"
+    [[ "${run_state}" == "${shown}" ]] || echo "The run is ${run_state//_/ }."
+    shown="${run_state}"
+    [[ "${run_state}" != completed ]] || break
+  fi
+  sleep "${POLL_SECONDS:-10}" &
+  wait $!
+done
+[[ "${run_state}" == completed ]] || fail "${run_url} did not finish within ${timeout_minutes} minutes."
+
+conclusion="$(jq -r .conclusion <<<"${run}")"
+if [[ "${conclusion}" != success ]]; then
+  # Names the steps that did not succeed, so the Buildkite log says where to look.
+  github "${api}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" 2>/dev/null |
+    jq -r '.jobs[] | .name as $job | (.steps // [])[]
+      | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped")
+      | "  ✖ \($job) › \(.name): \(.conclusion)"' || true
+  fail "${workflow} finished as ${conclusion}: ${run_url}"
+fi
+echo "${workflow} succeeded: ${run_url}"

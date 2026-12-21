@@ -1,0 +1,33 @@
+name: GHA Dispatch
+description: After the step's command passes, starts a GitHub Actions workflow and waits for its result
+author: https://github.com/PSPDFKit
+requirements:
+  - curl
+  - jq
+configuration:
+  properties:
+    repository:
+      type: string
+      description: owner/name of the repository that holds the workflow
+    workflow:
+      type: string
+      description: The workflow's file name, such as npm-publish.yml
+    ref:
+      type: string
+      description: The branch the workflow runs on (default master)
+    inputs:
+      type: object
+      description: Static workflow inputs; buildkite_job is always added
+    inputs-file:
+      type: string
+      description: A JSON object of inputs the step's command wrote, merged over inputs
+    token-env:
+      type: string
+      description: The variable holding a GitHub token that may start the workflow (default GITHUB_ACCESS_TOKEN)
+    timeout:
+      type: integer
+      description: Minutes to wait for the run (default 25)
+  required:
+    - repository
+    - workflow
+  additionalProperties: false
